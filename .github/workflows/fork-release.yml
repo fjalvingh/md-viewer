@@ -1,0 +1,54 @@
+# The Linux download of this fork (fjalvingh/md-viewer). release.yml is the
+# original project's: a `v*` tag there also publishes to crates.io, the Snap
+# Store and the AUR. This one runs on `fork-v*` tags and makes a GitHub release
+# only:
+#   edit .github/fork-release-notes.md, commit, then
+#   git tag fork-vX.Y.Z-N && git push fork fork-vX.Y.Z-N
+name: Fork release
+on:
+  push:
+    tags: ['fork-v*']
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    # Built on 24.04, not on a newer desktop: the binary then needs only
+    # glibc 2.39.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        timeout-minutes: 8
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y -o Acquire::Retries=3 clang pkg-config libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev \
+            libfontconfig1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          target/release/md-viewer --version
+          ASSET="md-viewer-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          tar -czf "$ASSET" -C target/release md-viewer \
+            -C "$GITHUB_WORKSPACE" LICENSE THIRD_PARTY_NOTICES
+          sha256sum "$ASSET" > "$ASSET.sha256"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "md-viewer ${GITHUB_REF_NAME#fork-v} (this fork)" \
+            --notes-file .github/fork-release-notes.md \
+            md-viewer-*.tar.gz md-viewer-*.sha256

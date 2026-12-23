@@ -56,7 +56,7 @@ The `title` is optional and becomes the caption. `@startuml` and `@enduml` may b
 
 ### Getting this fork
 
-The other screenshots on this page show the original, and the packages under [Installation](#installation) install the original. To get this fork, build it from source (Rust 1.95 or later):
+The other screenshots on this page show the original, and the packages under [Installation](#installation) install the original. For this fork, download the Linux binary (x86_64, glibc 2.39 or later) from [its releases](https://github.com/fjalvingh/md-viewer/releases), or build it from source (Rust 1.95 or later):
 
 ```bash
 git clone https://github.com/fjalvingh/md-viewer
