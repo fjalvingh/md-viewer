@@ -60,7 +60,8 @@ the app with the reader's unsaved edits. The release profile unwinds now.
 
 ## Future Improvements
 
-- Offer the three fixes upstream and drop the vendored copy.
+- Report the bugs upstream (`crates/plantuml-core/PATCH.md` has examples and
+  causes) and drop the vendored copy once they are fixed there.
 - Resolve `!include` of files beside the document, if someone asks for it.
 
 ## Size
