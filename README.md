@@ -10,6 +10,37 @@ A fast, lightweight markdown viewer for Linux, with Windows and macOS builds too
 
 ![md-viewer rendering a document with LaTeX math, a table and a figure](screenshots/math-rendering.png)
 
+## What is different in this fork
+
+This is a fork of [aydiler/md-viewer](https://github.com/aydiler/md-viewer). It works the same, but renders documents in a way that is easier on the eyes:
+
+- **Softer themes** - Warm Paper, Low Contrast Light and Low Contrast Dark are new under View → Theme, and the Dark theme is grey on charcoal instead of near-white on near-black
+- **Tables that stand out by colour** - Tinted rows under a coloured header, instead of a border and column lines
+- **Headings that stand out** - In a colour of the theme, with more room above them
+
+The same document in both:
+
+| Original | This fork |
+|---|---|
+| **Light** | **Low Contrast Light** |
+| ![The original in its Light theme](screenshots/fork/original-light.png) | ![This fork in its Low Contrast Light theme](screenshots/fork/low-contrast-light.png) |
+| **Dark** | **Low Contrast Dark** |
+| ![The original in its Dark theme](screenshots/fork/original-dark.png) | ![This fork in its Low Contrast Dark theme](screenshots/fork/low-contrast-dark.png) |
+
+Two more themes of this fork:
+
+| Warm Paper | Dark |
+|---|---|
+| ![This fork in its Warm Paper theme](screenshots/fork/warm-paper.png) | ![This fork in its Dark theme](screenshots/fork/dark.png) |
+
+The other screenshots on this page show the original, and the packages under [Installation](#installation) install the original. To get this fork, build it from source (Rust 1.95 or later):
+
+```bash
+git clone https://github.com/fjalvingh/md-viewer
+cd md-viewer
+make install    # installs to ~/.local/bin
+```
+
 ## Features
 
 ### Rendering
