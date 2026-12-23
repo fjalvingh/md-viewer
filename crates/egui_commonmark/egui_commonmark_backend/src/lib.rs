@@ -15,6 +15,8 @@ pub mod html_table;
 #[doc(hidden)]
 pub mod misc;
 #[doc(hidden)]
+#[cfg(feature = "plantuml")]
+pub mod plantuml;
 pub mod pulldown;
 pub mod typography;
 

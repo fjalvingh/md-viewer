@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::code_theme::{DEFAULT_CODE_THEME_DARK, DEFAULT_CODE_THEME_LIGHT};
 use crate::heading_slug::{heading_slug, HeadingAnchors};
 use base64::Engine as _;
+use egui_commonmark_extended::export::{is_plantuml, plantuml_svg};
 use egui_commonmark_extended::SyntaxTheme;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Tag, TagEnd};
 
@@ -256,8 +257,8 @@ fn rewrite_events<'a>(
             match event {
                 Event::Text(t) => text.push_str(&t),
                 Event::End(TagEnd::CodeBlock) => {
-                    let (lang, text) = code.take().unwrap_or_default();
-                    out.push(Event::Html(code_block_html(&lang, &text).into()));
+                    let (info, text) = code.take().unwrap_or_default();
+                    out.push(Event::Html(code_block_html(&info, &text).into()));
                 }
                 _ => {}
             }
@@ -279,8 +280,7 @@ fn rewrite_events<'a>(
                 }));
             }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
-                let lang = info.split_whitespace().next().unwrap_or("").to_owned();
-                code = Some((lang, String::new()));
+                code = Some((info.to_string(), String::new()));
             }
             Event::Start(Tag::BlockQuote(Some(kind))) => {
                 let (class, title) = alert_class_and_title(kind);
@@ -414,16 +414,22 @@ fn alert_class_and_title(kind: pulldown_cmark::BlockQuoteKind) -> (&'static str,
     }
 }
 
-/// A fenced code block: a mermaid diagram as an image of its SVG (an `<img>`
+/// A fenced code block with its info string: a mermaid or PlantUML diagram as an image of its SVG (an `<img>`
 /// keeps each diagram's ids and styles to itself), other code highlighted.
-fn code_block_html(lang: &str, text: &str) -> String {
-    if lang.eq_ignore_ascii_case("mermaid") {
-        if let Some(svg) = mermaid_svg(text) {
-            let data = base64::engine::general_purpose::STANDARD.encode(svg.as_bytes());
-            return format!(
-                "<figure class=\"mermaid\"><img alt=\"diagram\" src=\"data:image/svg+xml;base64,{data}\"></figure>\n"
-            );
-        }
+fn code_block_html(info: &str, text: &str) -> String {
+    let lang = info.split_whitespace().next().unwrap_or("");
+    let diagram = if lang.eq_ignore_ascii_case("mermaid") {
+        mermaid_svg(text).map(|svg| ("mermaid", svg))
+    } else if is_plantuml(info) {
+        plantuml_svg(text, info).ok().map(|svg| ("plantuml", svg))
+    } else {
+        None
+    };
+    if let Some((class, svg)) = diagram {
+        let data = base64::engine::general_purpose::STANDARD.encode(svg.as_bytes());
+        return format!(
+            "<figure class=\"{class}\"><img alt=\"diagram\" src=\"data:image/svg+xml;base64,{data}\"></figure>\n"
+        );
     }
     let class = if lang.is_empty() {
         String::new()
@@ -663,8 +669,8 @@ input[type="checkbox"] { margin-right: 0.4em; }
 .math-inline svg { display: inline; margin: -6pt 0 -9pt; }
 .math-display { text-align: center; overflow-x: auto; margin: 1em 0; }
 .math svg { overflow: visible; }
-figure.mermaid { margin: 1em 0; text-align: center; }
-figure.mermaid img { background: #ffffff; border-radius: 6px; padding: 0.5em; }
+figure.mermaid, figure.plantuml { margin: 1em 0; text-align: center; }
+figure.mermaid img, figure.plantuml img { background: #ffffff; border-radius: 6px; padding: 0.5em; }
 .footnote-definition { font-size: 0.9em; margin-top: 0.5em; }
 .footnote-definition p { display: inline; }
 .footnote-definition-label { margin-right: 0.4em; }
@@ -955,6 +961,24 @@ mod tests {
         assert!(PAGE_CSS.contains(&format!(
             ".math-inline svg {{ display: inline; margin: -6pt 0 -{INLINE_MATH_PAD_BOTTOM}pt; }}"
         )));
+    }
+
+    #[test]
+    fn a_plantuml_block_becomes_an_svg_image() {
+        let dir = test_dir("plantuml");
+        let html = export_html(
+            &input(
+                "```plantuml title=\"Steps\"\nstart\n:go;\nstop\n```\n",
+                &dir,
+            ),
+            &dir,
+        );
+        assert!(
+            html.contains(
+                "<figure class=\"plantuml\"><img alt=\"diagram\" src=\"data:image/svg+xml;base64,"
+            ),
+            "{html}"
+        );
     }
 
     #[test]

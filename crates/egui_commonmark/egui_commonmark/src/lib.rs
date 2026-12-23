@@ -119,6 +119,8 @@ pub mod export {
     pub use egui_commonmark_backend_extended::misc::math_svg;
     #[cfg(feature = "mermaid")]
     pub use egui_commonmark_backend_extended::misc::mermaid_svg;
+    #[cfg(feature = "plantuml")]
+    pub use egui_commonmark_backend_extended::plantuml::{is_plantuml, plantuml_svg};
     #[cfg(feature = "better_syntax_highlighting")]
     pub use egui_commonmark_backend_extended::misc::{
         bundled_syntax_theme, highlight_code_html, highlight_css, highlight_css_for,

@@ -51,7 +51,7 @@ jobs:
     permissions:
       contents: read
     env:
-      RENDERER_FEATURES: better_syntax_highlighting,svg,svg_text,load-images,fetch,mermaid,math,macros
+      RENDERER_FEATURES: better_syntax_highlighting,svg,svg_text,load-images,fetch,mermaid,plantuml,math,macros
     steps:
       - uses: actions/checkout@v4
 

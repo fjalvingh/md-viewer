@@ -47,6 +47,7 @@ egui_commonmark_extended = { version = "0.36.0", features = [
     "load-images",
     "fetch",
     "mermaid",
+    "plantuml",
     "math",
 ] }
 
@@ -108,7 +109,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mcp"))'] 
 opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
+# Not "abort": a panic in a diagram or formula renderer is caught and shown as
+# that block's error (`catch_renderer_panic`) instead of ending the app.
+panic = "unwind"
 strip = true
 
 [profile.release-dev]
@@ -121,5 +124,7 @@ codegen-units = 4
 # Vendored epaint 0.37.0 plus a small patch: font fallback honors emoji/text
 # presentation (U+FE0F / U+FE0E). See crates/epaint/PATCH.md.
 epaint = { path = "crates/epaint", version = "0.37.0" }
+# Vendored plantuml-core 0.6.1 plus three fixes. See crates/plantuml-core/PATCH.md.
+plantuml-core = { path = "crates/plantuml-core", version = "0.6.1" }
 egui_commonmark_extended = { path = "crates/egui_commonmark/egui_commonmark", version = "0.36.0" }
 egui_commonmark_backend_extended = { path = "crates/egui_commonmark/egui_commonmark_backend", version = "0.36.0" }

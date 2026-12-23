@@ -1950,7 +1950,16 @@ impl CodeBlock {
     ) -> Option<egui::Rect> {
         #[cfg(feature = "mermaid")]
         if self.lang.as_deref() == Some("mermaid") {
-            self.render_mermaid(ui, cache, options, max_width);
+            self.render_diagram(DiagramKind::Mermaid, ui, cache, options, max_width);
+            return None;
+        }
+        #[cfg(feature = "plantuml")]
+        if self
+            .lang
+            .as_deref()
+            .is_some_and(crate::plantuml::is_plantuml)
+        {
+            self.render_diagram(DiagramKind::PlantUml, ui, cache, options, max_width);
             return None;
         }
 
@@ -2029,6 +2038,48 @@ impl CodeBlock {
         .into()
     }
 }
+
+/// The diagram languages a code block is drawn as. They share the background
+/// rendering, the cache and the lightbox.
+#[cfg(feature = "mermaid")]
+#[derive(Clone, Copy, Hash)]
+enum DiagramKind {
+    Mermaid,
+    #[cfg(feature = "plantuml")]
+    PlantUml,
+}
+
+#[cfg(feature = "mermaid")]
+impl DiagramKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Mermaid => "Mermaid",
+            #[cfg(feature = "plantuml")]
+            Self::PlantUml => "PlantUML",
+        }
+    }
+}
+
+/// Run a diagram or formula renderer, turning a panic in it into an error, so
+/// a document cannot take the app down. Works only where panics unwind, which
+/// is why the app's release profile must not set `panic = "abort"`.
+#[cfg(any(feature = "mermaid", feature = "math"))]
+pub(crate) fn catch_renderer_panic<T>(
+    render: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))
+        .unwrap_or_else(|_| Err("the renderer failed on this source".to_owned()))
+}
+
+/// The stack of a diagram's thread: layout recurses with the nesting.
+#[cfg(feature = "mermaid")]
+const DIAGRAM_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+/// The longest side of a rasterized diagram in pixels. GPUs refuse larger
+/// textures (16384, on older ones 8192), so a longer diagram gets fewer
+/// pixels per point.
+#[cfg(feature = "mermaid")]
+const DIAGRAM_MAX_SIDE: f32 = 8192.0;
 
 #[cfg(feature = "mermaid")]
 enum MermaidState {
@@ -2158,8 +2209,14 @@ fn mermaid_renderer() -> merman::render::HeadlessRenderer {
 /// `None` when merman cannot render it.
 #[cfg(feature = "mermaid")]
 pub fn mermaid_svg(source: &str) -> Option<String> {
-    let svg = mermaid_renderer().render_svg_sync(source).ok()??;
-    Some(fix_double_escaped_xml_entities(&svg))
+    catch_renderer_panic(|| {
+        let svg = mermaid_renderer()
+            .render_svg_sync(source)
+            .map_err(|err| err.to_string())?
+            .ok_or("Unknown diagram type")?;
+        Ok(fix_double_escaped_xml_entities(&svg))
+    })
+    .ok()
 }
 
 #[cfg(feature = "mermaid")]
@@ -2213,7 +2270,8 @@ fn rasterize_mermaid_svg(
     let svg_size = tree.size();
 
     // Rasterize at 2x for crisp lightbox zoom (matches LightboxState::new)
-    let scale = 2.0_f32;
+    let longest = svg_size.width().max(svg_size.height());
+    let scale = (DIAGRAM_MAX_SIDE / longest).min(2.0);
     let w = (svg_size.width() * scale) as u32;
     let h = (svg_size.height() * scale) as u32;
     if w == 0 || h == 0 {
@@ -2258,8 +2316,9 @@ fn rasterize_mermaid_svg(
 
 #[cfg(feature = "mermaid")]
 impl CodeBlock {
-    fn render_mermaid(
+    fn render_diagram(
         &self,
+        kind: DiagramKind,
         ui: &mut Ui,
         cache: &mut CommonMarkCache,
         options: &CommonMarkOptions,
@@ -2273,6 +2332,9 @@ impl CodeBlock {
             [c.r(), c.g(), c.b()]
         });
         let mut hasher = DefaultHasher::new();
+        kind.hash(&mut hasher);
+        // A PlantUML fence's title is drawn as the caption.
+        self.lang.hash(&mut hasher);
         self.content.hash(&mut hasher);
         dark_background.hash(&mut hasher);
         let hash = hasher.finish();
@@ -2317,7 +2379,7 @@ impl CodeBlock {
             cache.mermaid_states.insert(hash, MermaidState::Rendering);
 
             if cache.mermaid_rendering.is_none() {
-                Self::spawn_mermaid_render(hash, &self.content, dark_background, cache);
+                self.spawn_diagram_render(kind, hash, dark_background, cache);
             }
         }
 
@@ -2329,7 +2391,7 @@ impl CodeBlock {
             Some(MermaidState::Rendering)
         ) && cache.mermaid_rendering.is_none()
         {
-            Self::spawn_mermaid_render(hash, &self.content, dark_background, cache);
+            self.spawn_diagram_render(kind, hash, dark_background, cache);
         }
 
         // Display based on current state
@@ -2372,7 +2434,7 @@ impl CodeBlock {
             Some(MermaidState::Error(err_msg)) => {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    format!("Mermaid render error: {err_msg}"),
+                    format!("{} render error: {err_msg}", kind.name()),
                 );
             }
             None => unreachable!(),
@@ -2383,37 +2445,58 @@ impl CodeBlock {
         }
     }
 
-    /// Spawn a background thread to render a mermaid diagram and mark it as active.
-    fn spawn_mermaid_render(
+    /// Spawn a background thread to render a diagram and mark it as active.
+    fn spawn_diagram_render(
+        &self,
+        kind: DiagramKind,
         hash: u64,
-        content: &str,
         dark_background: Option<[u8; 3]>,
         cache: &mut CommonMarkCache,
     ) {
         cache.mermaid_rendering = Some(hash);
-        let content = content.to_owned();
+        let content = self.content.clone();
+        #[cfg(feature = "plantuml")]
+        let info = self.lang.clone().unwrap_or_default();
         let tx = cache.mermaid_tx.clone();
         let renderer = cache.mermaid_renderer.clone();
 
-        std::thread::spawn(move || {
-            let result = match renderer.render_svg_readable_sync(&content) {
-                Ok(Some(svg_string)) => {
-                    let svg_string = fix_double_escaped_xml_entities(&svg_string);
-                    let svg_string = CodeBlock::sanitize_svg_font_family(&svg_string);
-                    let svg_string = CodeBlock::strip_stroke_text(&svg_string);
-                    let svg_string = CodeBlock::wrap_fallback_text(&svg_string);
-                    let svg_bytes = svg_string.into_bytes();
+        let spawned = std::thread::Builder::new()
+            .name("markdown-diagram".to_owned())
+            .stack_size(DIAGRAM_STACK_BYTES)
+            .spawn(move || {
+                let result = catch_renderer_panic(|| {
+                    let svg = match kind {
+                        DiagramKind::Mermaid => Self::mermaid_viewer_svg(&renderer, &content)?,
+                        #[cfg(feature = "plantuml")]
+                        DiagramKind::PlantUml => crate::plantuml::plantuml_svg(&content, &info)?,
+                    };
+                    let (image, size) = rasterize_mermaid_svg(svg.as_bytes(), dark_background)
+                        .ok_or("Failed to rasterize SVG")?;
+                    Ok(MermaidRendered { image, size })
+                });
+                let _ = tx.send(MermaidRenderResult { hash, result });
+            });
+        if let Err(err) = spawned {
+            let _ = cache.mermaid_tx.send(MermaidRenderResult {
+                hash,
+                result: Err(err.to_string()),
+            });
+        }
+    }
 
-                    match rasterize_mermaid_svg(&svg_bytes, dark_background) {
-                        Some((image, size)) => Ok(MermaidRendered { image, size }),
-                        None => Err("Failed to rasterize SVG".to_string()),
-                    }
-                }
-                Ok(None) => Err("Unknown diagram type".to_string()),
-                Err(e) => Err(e.to_string()),
-            };
-            let _ = tx.send(MermaidRenderResult { hash, result });
-        });
+    /// A mermaid diagram as the SVG the viewer rasterizes.
+    fn mermaid_viewer_svg(
+        renderer: &merman::render::HeadlessRenderer,
+        content: &str,
+    ) -> Result<String, String> {
+        let svg = renderer
+            .render_svg_readable_sync(content)
+            .map_err(|err| err.to_string())?
+            .ok_or("Unknown diagram type")?;
+        let svg = fix_double_escaped_xml_entities(&svg);
+        let svg = Self::sanitize_svg_font_family(&svg);
+        let svg = Self::strip_stroke_text(&svg);
+        Ok(Self::wrap_fallback_text(&svg))
     }
 
     /// Sanitize SVG font-family values for resvg compatibility.
@@ -2773,8 +2856,9 @@ fn start_math_workers(worker_count: usize, queue_capacity: usize) -> mpsc::SyncS
                     },
                     Err(_) => break,
                 };
-                let result =
-                    render_math_formula(&job.latex, job.is_inline, job.fg, job.bg, job.size_pt);
+                let result = catch_renderer_panic(|| {
+                    render_math_formula(&job.latex, job.is_inline, job.fg, job.bg, job.size_pt)
+                });
                 let _ = job.result_tx.send(MathRenderResult {
                     hash: job.hash,
                     result,

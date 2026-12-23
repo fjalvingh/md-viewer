@@ -5,6 +5,7 @@ All notable changes to markdown-viewer will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **PlantUML diagrams show.** A ` ```plantuml ` or ` ```puml ` block was shown as its source. It is now drawn as the diagram, in the viewer (a click enlarges it) and in exported, printed and PDF pages, without Java, Graphviz or the network. A `title="…"` after the language becomes the diagram's caption. A block that includes another file shows a message instead: md-viewer reads no files for a diagram.
 - **Warm Paper and Low Contrast themes.** View → Theme has three more themes for reading without glare: Warm Paper (dark brown text on cream), Low Contrast Light and Low Contrast Dark (soft grey-brown text on a muted page). Light and dark mode each remember the theme you chose, so Ctrl+D and the System setting switch between those two. The code colours stay your choice; Solarized (light) under View → Code Theme suits the light ones.
 
 ### Changed
@@ -13,6 +14,7 @@ All notable changes to markdown-viewer will be documented in this file.
 - **The dark theme is easier on the eyes.** It showed near-white text on near-black, with headings and bold text in pure white. Text is now a soft grey on charcoal, and headings and bold text only a little brighter. The light theme and the colours you chose under View → Colors stay as they were.
 
 ### Fixed
+- **A diagram or formula the renderer fails on no longer closes md-viewer.** An internal error in a diagram or formula renderer ended the whole app. The block now shows an error message and the rest of the document stays.
 - **GIF and WebP images show (#430, contributed by [@zvgelo](https://github.com/zvgelo)).** A GIF, animated or not, showed a warning sign and "No such file or directory": md-viewer's SVG loader is asked first and read egui's animation frame address (`picture.gif#0`) as a file name. WebP had no decoder at all. Both formats now show, animated ones playing.
 - **Emoji in bold text show.** `**Done ✅**` drew a box where the emoji belongs, in paragraphs and table cells, while the same emoji in regular or italic text showed. The bold font was set up before the emoji fonts were added and never got them; it now has the same emoji and symbol fallbacks as regular text.
 - **A table in a quote shows as a table, and the document goes on after it.** A table written inside a blockquote (`> | a | b |`), a GitHub alert (`> [!NOTE]`) or a quote in a list showed its cells run together on one line, and the document after it came apart: a later table pulled the text before it into a garbled table of its own, and after the last one nothing was shown at all. The rest of the document was missing and the scrollbar ended there, while every frame still read all of it. The table is now drawn with its rows and columns, as outside a quote, and the rest of the document follows it.

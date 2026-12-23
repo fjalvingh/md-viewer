@@ -268,7 +268,7 @@ fn setup_fonts(ctx: &egui::Context) {
 ### fontique 0.11.1 panicked when fontconfig had no fonts at all
 **Context:** Checking #255 with an empty `fonts.conf` killed md-viewer at startup: `fontique-0.11.1/src/backend/fontconfig.rs:685:61: called Result::unwrap() on an Err value: NoMatch`.
 **Root cause:** `Collection::new` unwraps `FcFontSort` for each generic family; an empty font set answers `NoMatch`. md-viewer's own no-fonts fallback never got a chance to run.
-**Fix:** fontique 0.12+ skips the generic family instead (bumped to 0.13.0, devlog 114). `catch_unwind` is no workaround here, because release builds abort on panic.
+**Fix:** fontique 0.12+ skips the generic family instead (bumped to 0.13.0, devlog 114). `catch_unwind` was no workaround then, because release builds aborted on panic (until devlog 240).
 **Testing:** fontconfig reads `FONTCONFIG_FILE` once per process, so a test of font discovery under a different config must run in a child process (re-exec the test binary with `--exact` and require a marker line from the child).
 **Files:** `Cargo.toml`, `src/system_fonts.rs` (`startup_fonts_survive_a_fontconfig_with_no_fonts`), `docs/devlog/114-no-system-fonts.md`
 
@@ -2354,3 +2354,11 @@ Testing what happens when the user closes the window (devlog 214): Xvfb has no w
 **Context:** Devlog 232 — selecting the light style after setting Huge text changed the body from 24 px to 13 px.
 
 **Fix:** apply text sizes with `Context::all_styles_mut`, as for the shared chrome settings. `global_style_mut` changes only the active light or dark style; the other retains its defaults.
+
+### Look at a diagram renderer's pictures, not at whether it returns one
+
+**Context:** Devlog 240 — choosing a PlantUML renderer. All candidates returned an SVG for nearly every test diagram.
+
+**Root cause:** an SVG says nothing about being right. One crate overlapped boxes; plantuml-core drew components as interface circles and use cases as actors, with no error, and panicked on an ordinary activity diagram with one line repeated.
+
+**Fix:** render the same sources with the reference (PlantUML's jar), compare the pictures, and mutate the sources to find panics. A third-party renderer runs behind `catch_renderer_panic`, which needs `panic = "unwind"` in the release profile.

@@ -12,11 +12,12 @@ A fast, lightweight markdown viewer for Linux, with Windows and macOS builds too
 
 ## What is different in this fork
 
-This is a fork of [aydiler/md-viewer](https://github.com/aydiler/md-viewer). It works the same, but renders documents in a way that is easier on the eyes:
+This is a fork of [aydiler/md-viewer](https://github.com/aydiler/md-viewer). It works the same, but renders documents in a way that is easier on the eyes, and draws PlantUML diagrams:
 
 - **Softer themes** - Warm Paper, Low Contrast Light and Low Contrast Dark are new under View → Theme, and the Dark theme is grey on charcoal instead of near-white on near-black
 - **Tables that stand out by colour** - Tinted rows under a coloured header, instead of a border and column lines
 - **Headings that stand out** - In a colour of the theme, with more room above them
+- **PlantUML diagrams** - A ` ```plantuml ` or ` ```puml ` block is drawn as its diagram, without Java or Graphviz ([example](#plantuml-diagrams))
 
 The same document in both:
 
@@ -33,6 +34,28 @@ Two more themes of this fork:
 |---|---|
 | ![This fork in its Warm Paper theme](screenshots/fork/warm-paper.png) | ![This fork in its Dark theme](screenshots/fork/dark.png) |
 
+### PlantUML diagrams
+
+````markdown
+```plantuml title="Opening a document"
+start
+:read the file;
+if (PlantUML block?) then (yes)
+  :draw the diagram;
+else (no)
+  :highlight the code;
+endif
+:show the page;
+stop
+```
+````
+
+![The block above drawn as an activity diagram with its title as the caption](screenshots/fork/plantuml.png)
+
+The `title` is optional and becomes the caption. `@startuml` and `@enduml` may be left out. Diagrams follow the light or dark theme, open enlarged on a click, and are part of exported HTML and PDF pages. A diagram cannot `!include` other files.
+
+### Getting this fork
+
 The other screenshots on this page show the original, and the packages under [Installation](#installation) install the original. To get this fork, build it from source (Rust 1.95 or later):
 
 ```bash
@@ -48,6 +71,7 @@ make install    # installs to ~/.local/bin
 - **LaTeX Math** - Inline `$…$` and display `$$…$$` equations rendered via typst + mitex — fractions, sub/superscripts, `\boxed`, accents, matrices, and more — sized and baseline-aligned to the surrounding text
 - **Syntax Highlighting** - 200+ languages via syntect with beautiful color schemes
 - **Mermaid Diagrams** - Flowcharts, sequence diagrams, and more rendered natively via [merman](https://github.com/Latias94/merman) (click to enlarge)
+- **PlantUML Diagrams** - ` ```plantuml ` and ` ```puml ` blocks (activity, sequence, class, state, component, use case and more) rendered natively via [plantuml-core](https://github.com/bjornharrtell/plantuml-rs), without Java or Graphviz; a fence's `title="…"` becomes the caption
 - **Tables that fill the pane** - Columns stretch proportionally to the available width and re-fit whenever the window, the Full Width setting or a sidebar changes size; cell text wraps instead of clipping, and you can drag the dividers to override
 - **HTML Tables** - Rendered as formatted grids with proper cell padding
 - **YAML Frontmatter** - A leading `---` block renders as a key/value table instead of raw text
@@ -290,7 +314,7 @@ When launched from a terminal, `md-viewer` detaches by default so the shell prom
 
 ## Technical Details
 
-- **Binary size**: ~50 MB on Linux (~23 MB as the release `.tar.gz`); includes syntax highlighting, the mermaid renderer, math rendering, image support, X11 and Wayland. The snap is a ~90 MB download.
+- **Binary size**: ~64 MB on Linux (~29 MB as the release `.tar.gz`); includes syntax highlighting, the mermaid and PlantUML renderers, math rendering, image support, X11 and Wayland. The snap is a ~90 MB download.
 - **Rendering**: only the visible part of the document is painted each frame
 - **Memory**: Uses mimalloc for improved allocation performance
 - **Platform**: Linux (X11 and Wayland, glow/OpenGL backend), Windows x86_64, macOS arm64
@@ -302,6 +326,7 @@ When launched from a terminal, `md-viewer` detaches by default so the shell prom
 - [emojis](https://crates.io/crates/emojis) - GitHub/gemoji shortcode lookup data (`(MIT OR Apache-2.0) AND Unicode-3.0`; see `THIRD_PARTY_NOTICES`)
 - [typst](https://github.com/typst/typst) + [mitex](https://github.com/mitex-rs/mitex) - LaTeX math rendering (LaTeX → typst → rasterized inline)
 - [merman](https://github.com/Latias94/merman) - Mermaid diagram rendering
+- [plantuml-core](https://github.com/bjornharrtell/plantuml-rs) - PlantUML diagram rendering (vendored with fixes)
 - [syntect](https://github.com/trishume/syntect) - Syntax highlighting
 - [notify](https://github.com/notify-rs/notify) - File watching
 - [rfd](https://github.com/PolyMeilex/rfd) - Native file dialogs

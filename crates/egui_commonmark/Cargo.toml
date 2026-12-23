@@ -34,6 +34,8 @@ unicode-bidi = { version = "0.3.18", default-features = false, features = ["hard
 
 
 [patch.crates-io]
+# Vendored with fixes, as in the app's Cargo.toml. See crates/plantuml-core/PATCH.md.
+plantuml-core = { path = "../plantuml-core", version = "0.6.1" }
 # eframe = { git = "https://github.com/emilk/egui.git", branch = "main" }
 # egui = { git = "https://github.com/emilk/egui.git", branch = "main" }
 # egui_extras = { git = "https://github.com/emilk/egui.git", branch = "main" }

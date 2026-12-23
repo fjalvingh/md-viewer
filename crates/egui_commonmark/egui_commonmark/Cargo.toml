@@ -81,6 +81,9 @@ embedded_image = ["egui_commonmark_backend_extended/embedded_image"]
 ## Render mermaid diagram code blocks as SVG images
 mermaid = ["egui_commonmark_backend_extended/mermaid"]
 
+## Render PlantUML diagram code blocks as SVG images (no Java needed)
+plantuml = ["mermaid", "egui_commonmark_backend_extended/plantuml"]
+
 ## Render LaTeX math formulas via typst+mitex
 math = ["egui_commonmark_backend_extended/math"]
 
