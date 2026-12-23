@@ -24,12 +24,23 @@ pub fn paragraph_end_spacing(ui: &mut Ui, typography: &TypographyConfig) {
     typography_spacing(ui, spacing);
 }
 
-/// Add heading spacing above based on typography configuration.
+/// Add heading spacing above based on typography configuration, at the start
+/// of a row.
 #[inline]
 pub fn heading_start_spacing(ui: &mut Ui, typography: &TypographyConfig) {
     let font_size = ui.text_style_height(&TextStyle::Body);
     let spacing = typography.resolve_heading_above(font_size);
-    typography_spacing(ui, spacing);
+    if spacing > 0.0 && ui.layout().main_dir().is_horizontal() && ui.layout().main_wrap() {
+        // `add_space` goes sideways here (see `typography_spacing`): leave an
+        // empty row instead. The caller has ended the row before.
+        ui.set_row_height((spacing - ui.spacing().item_spacing.y).max(0.0));
+        ui.end_row();
+        // Nothing was drawn in it, so the ui does not reach the new row yet, and
+        // egui would place what comes next halfway back.
+        ui.expand_to_include_y(ui.cursor().top());
+    } else {
+        typography_spacing(ui, spacing);
+    }
 }
 
 /// Add heading spacing below based on typography configuration.

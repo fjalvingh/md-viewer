@@ -2457,6 +2457,123 @@ fn inline_code_width(ui: &Ui, code: &str) -> f32 {
         + 16.0
 }
 
+/// The corners of a table drawn with a [`TableStyle`].
+const TABLE_CORNER_RADIUS: u8 = 6;
+
+/// Padding a styled table adds above and below the text of each row.
+const TABLE_ROW_PADDING: i8 = 3;
+
+/// The width and row count of header text as a styled table draws it, wrapped
+/// at `wrap_width`. Its bold capitals are not as wide as the body text the
+/// other cells are measured as.
+fn table_header_extent(
+    ui: &Ui,
+    text: &str,
+    wrap_width: f32,
+    options: &CommonMarkOptions,
+) -> (f32, usize) {
+    let style = Style {
+        table_header: true,
+        ..Style::default()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    style.to_richtext_with_options(ui, text, options).append_to(
+        &mut job,
+        ui.style(),
+        egui::FontSelection::Default,
+        egui::Align::TOP,
+    );
+    job.wrap.max_width = wrap_width;
+    let galley = ui.painter().layout_job(job);
+    (galley.size().x, galley.rows.len().max(1))
+}
+
+/// Widen a column's (minimum, desired) widths for its header's text.
+fn widen_for_table_header(
+    ui: &Ui,
+    text: &str,
+    options: &CommonMarkOptions,
+    minimum: &mut f32,
+    desired: &mut f32,
+) {
+    if options.table_style.is_none() {
+        return;
+    }
+    let width = |text: &str| table_header_extent(ui, text, f32::INFINITY, options).0 + 16.0;
+    *minimum = text.unicode_words().map(width).fold(*minimum, f32::max);
+    *desired = desired.max(width(text)).max(*minimum);
+}
+
+/// Paint the background of a styled table's row, from its first cell's `ui`,
+/// before any cell: the row's tint over the frame's, or the header's rule.
+/// `span` is the frame's width and `clip` the table's clip rect, as the cell's
+/// own ends at its column.
+fn paint_table_row(
+    ui: &Ui,
+    style: TableStyle,
+    row: StyledRow,
+    span: egui::Rangef,
+    clip: egui::Rect,
+) {
+    // `with_clip_rect` would keep the cell's own clip.
+    let mut painter = ui.painter().clone();
+    painter.set_clip_rect(clip);
+    let mut y = ui
+        .max_rect()
+        .y_range()
+        .expand(0.5 * ui.spacing().item_spacing.y);
+    if row.header {
+        let color = style.header_text.gamma_multiply(0.7);
+        painter.hline(span, y.max, egui::Stroke::new(1.5_f32, color));
+    } else if row.striped {
+        let mut corners = egui::CornerRadius::ZERO;
+        if row.last {
+            // Down to the frame's rounded bottom edge.
+            y.max = ui.max_rect().bottom() + 2.0;
+            corners.sw = TABLE_CORNER_RADIUS;
+            corners.se = TABLE_CORNER_RADIUS;
+        }
+        painter.rect_filled(egui::Rect::from_x_y_ranges(span, y), corners, style.stripe);
+    }
+}
+
+/// What a row of a styled table looks like.
+#[derive(Clone, Copy)]
+struct StyledRow {
+    header: bool,
+    striped: bool,
+    last: bool,
+}
+
+impl StyledRow {
+    /// Row `index` of `rows`, `headers` of them header rows. The first row
+    /// after the header has the frame's tint, the next one the stripe.
+    fn new(index: usize, rows: usize, headers: usize) -> Self {
+        Self {
+            header: index < headers,
+            striped: index >= headers && (index - headers) % 2 == 1,
+            last: index + 1 == rows,
+        }
+    }
+}
+
+/// Hide the column dividers of a styled table; egui_extras still draws one that
+/// is pointed at or dragged, in the hovered or active stroke.
+fn hide_table_dividers(ui: &mut Ui, options: &CommonMarkOptions) {
+    if options.table_style.is_some() {
+        ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
+    }
+}
+
+/// The x range of a styled table's frame, whose columns are `widths` wide and
+/// start at `left`.
+fn table_frame_span(ui: &Ui, frame: &egui::Frame, left: f32, widths: &[f32]) -> egui::Rangef {
+    let margin = frame.total_margin();
+    let spacing = ui.spacing().item_spacing.x * widths.len().saturating_sub(1) as f32;
+    let right = left + widths.iter().sum::<f32>() + spacing;
+    egui::Rangef::new(left - margin.left, right + margin.right)
+}
+
 fn wrapped_text_height(ui: &Ui, text: &str, column_width: f32, line_height: f32) -> f32 {
     let font_id = egui::TextStyle::Body.resolve(ui.style());
     if let Some(wrapped) = replay_wrap(ui, text, &font_id, (column_width - 8.0).max(1.0)) {
@@ -4001,8 +4118,18 @@ fn framed_table_widths(
     desired: &[f32],
     minimums: &[f32],
     table_bound: f32,
+    style: Option<TableStyle>,
 ) -> (egui::Frame, Vec<f32>, f32) {
-    let frame = egui::Frame::group(ui.style());
+    let group = egui::Frame::group(ui.style());
+    let frame = match style {
+        // The same room at the sides, but no gap over the header or under the
+        // last row: every row has its own padding.
+        Some(style) => egui::Frame::NONE
+            .fill(style.row)
+            .corner_radius(TABLE_CORNER_RADIUS)
+            .inner_margin(egui::Margin::symmetric(group.inner_margin.left, 2)),
+        None => group,
+    };
     let column_space = ui.spacing().item_spacing.x * desired.len().saturating_sub(1) as f32;
     let frame_width = frame.total_margin().sum().x;
     let column_budget = (table_bound - frame_width - column_space).max(0.0);
@@ -7642,6 +7769,18 @@ impl CommonMarkViewerInternal {
                 return;
             }
             let cell_h = line_h + ui.spacing().item_spacing.y;
+            let table_style = options.table_style;
+            let row_padding = table_style.map_or(0, |_| TABLE_ROW_PADDING);
+            let header_rows = usize::from(parsed.has_header);
+            // What a header cell needs for its own style, zero for the others.
+            let header_height = |ui: &Ui, row: usize, cell: &TableCell, width: f32| {
+                if table_style.is_none() || row >= header_rows {
+                    return 0.0;
+                }
+                let text = markdown_cell_text(cell);
+                let (_, rows) = table_header_extent(ui, &text, (width - 8.0).max(1.0), options);
+                line_h * rows as f32 + ui.spacing().item_spacing.y
+            };
             // Outer ScrollArea::horizontal handles the case where columns
             // (auto-sized to content) total wider than the parent ui; without it,
             // narrow windows clip the rightmost columns. Plain vertical wheel
@@ -7745,6 +7884,16 @@ impl CommonMarkViewerInternal {
                             )
                         })
                         .collect();
+                    let (mut minimum_widths, mut desired_widths) = (minimum_widths, desired_widths);
+                    for (column, cell) in header.iter().enumerate() {
+                        widen_for_table_header(
+                            ui,
+                            &markdown_cell_text(cell),
+                            options,
+                            &mut minimum_widths[column],
+                            &mut desired_widths[column],
+                        );
+                    }
                     if let Some(measured) = measurements.as_mut() {
                         measured.column_widths =
                             Some((minimum_widths.clone(), desired_widths.clone()));
@@ -7758,8 +7907,13 @@ impl CommonMarkViewerInternal {
                     .get_or_insert_with(|| markdown_table_digest(table_rows)),
                 None => markdown_table_digest(table_rows),
             };
-            let (table_frame, baseline_widths, visible_column_budget) =
-                framed_table_widths(ui, &desired_widths, &minimum_widths, table_bound);
+            let (table_frame, baseline_widths, visible_column_budget) = framed_table_widths(
+                ui,
+                &desired_widths,
+                &minimum_widths,
+                table_bound,
+                options.table_style,
+            );
             let layout_key = table_layout_key(
                 ui,
                 &desired_widths,
@@ -7784,7 +7938,8 @@ impl CommonMarkViewerInternal {
                 |column, width| {
                     table_rows
                         .iter()
-                        .map(|row| {
+                        .enumerate()
+                        .map(|(index, row)| {
                             row.get(column).map_or(0.0, |cell| {
                                 bounded_table_cell_height(
                                     cell,
@@ -7795,6 +7950,7 @@ impl CommonMarkViewerInternal {
                                     options,
                                     &mut width_bounds,
                                 )
+                                .max(header_height(ui, index, cell, width))
                             })
                         })
                         .collect()
@@ -7875,31 +8031,32 @@ impl CommonMarkViewerInternal {
                 || {
                     table_rows
                         .iter()
-                        .map(|row| {
+                        .enumerate()
+                        .map(|(index, row)| {
                             row.iter()
                                 .enumerate()
                                 .map(|(column, cell)| {
+                                    let width = initial_widths.get(column).copied().unwrap_or(40.0);
                                     bounded_table_cell_height(
                                         cell,
                                         line_h,
                                         cache,
                                         ui,
-                                        initial_widths.get(column).copied().unwrap_or(40.0),
+                                        width,
                                         options,
                                         &mut width_bounds,
                                     )
+                                    .max(header_height(ui, index, cell, width))
                                 })
                                 .fold(cell_h, f32::max)
+                                + 2.0 * f32::from(row_padding)
                         })
                         .collect()
                 },
             );
-            let group_frame = egui::Frame::group(ui.style());
             let reserved_height = reserved_row_heights.iter().sum::<f32>()
                 + ui.spacing().item_spacing.y * reserved_row_heights.len().saturating_sub(1) as f32
-                + f32::from(group_frame.inner_margin.top)
-                + f32::from(group_frame.inner_margin.bottom)
-                + group_frame.stroke.width * 2.0;
+                + table_frame.total_margin().sum().y;
             table_scope_rect.max.y = table_scope_rect.min.y + reserved_height;
             // Whether egui_extras lays out the table's last row this pass.
             let last_row_laid_out = std::cell::Cell::new(false);
@@ -7919,9 +8076,12 @@ impl CommonMarkViewerInternal {
                             ui.vertical(|ui| {
                                 table_frame.show(ui, |ui| {
                                     let reset_column_widths = height_layout_changed || bound_changed;
+                                    let table_left = ui.max_rect().left();
+                                    let table_clip = ui.clip_rect();
+                                    hide_table_dividers(ui, options);
                                     let mut builder = egui_extras::TableBuilder::new(ui)
                                         .id_salt(id.with("_wrapped"))
-                                        .striped(true)
+                                        .striped(options.table_style.is_none())
                                         .resizable(true)
                                         .vscroll(false)
                                         // Shrink horizontally to the columns' content so a
@@ -7965,25 +8125,17 @@ impl CommonMarkViewerInternal {
                                                     let mut bounds =
                                                         TableWidthBounds::new(measure_ui);
                                                     table_rows
-                                                        .iter()
-                                                        .map(|row| {
-                                                            row.iter()
-                                                                .enumerate()
-                                                                .map(|(column, cell)| {
-                                                                    bounded_table_cell_height(
-                                                                        cell,
-                                                                        line_h,
-                                                                        cache,
-                                                                        measure_ui,
-                                                                        widths
-                                                                            .get(column)
-                                                                            .copied()
-                                                                            .unwrap_or(40.0),
-                                                                        options,
-                                                                        &mut bounds,
-                                                                    )
-                                                                })
-                                                                .fold(cell_h, f32::max)
+.iter()
+.enumerate()
+.map(|(index, row)| {
+row.iter()
+.enumerate()
+.map(|(column, cell)| {
+let width = widths.get(column).copied().unwrap_or(40.0);
+bounded_table_cell_height(cell, line_h, cache, measure_ui, width, options, &mut bounds)
+.max(header_height(measure_ui, index, cell, width))
+})
+.fold(cell_h, f32::max) + 2.0 * f32::from(row_padding)
                                                         })
                                                         .collect()
                                                 },
@@ -8041,7 +8193,8 @@ impl CommonMarkViewerInternal {
                                                 );
                                             }
                                         }
-                                        body.heterogeneous_rows(heights.iter().copied(), |mut row_ui| {
+                                        let span = table_frame_span(body.ui_mut(), &table_frame, table_left, &widths);
+body.heterogeneous_rows(heights.iter().copied(), |mut row_ui| {
                                             if row_ui.index() + 1 == table_rows.len() {
                                                 last_row_laid_out.set(true);
                                             }
@@ -8049,13 +8202,26 @@ impl CommonMarkViewerInternal {
                                             // egui_extras stripes every other row,
                                             // starting with the first (`striped(true)`).
                                             let striped_row = row_ui.index() % 2 == 0;
-                                                for col in row {
+                                            let styled =
+                                                StyledRow::new(row_ui.index(), table_rows.len(), header_rows);
+                                                let mut cell_margin = egui::Margin::symmetric(4, row_padding);
+if styled.header && table_style.is_some() {
+// Its text is at the top of the line: centre it in the row.
+cell_margin.top += TABLE_ROW_PADDING;
+cell_margin.bottom -= TABLE_ROW_PADDING;
+}
+for (column, col) in row.iter().enumerate() {
                                                     row_ui.col(|ui| {
+                                                        if let (0, Some(style)) = (column, table_style) {
+                                                            paint_table_row(ui, style, styled, span, table_clip);
+                                                        }
+                                                        self.text_style.table_header =
+styled.header && table_style.is_some();
                                                         ui.style_mut().wrap_mode =
                                                             Some(egui::TextWrapMode::Wrap);
                                                         ui.set_width(ui.max_rect().width());
                                                         egui::Frame::NONE
-                                                            .inner_margin(egui::Margin::symmetric(4, 0))
+                                                            .inner_margin(cell_margin)
                                                             .show(ui, |ui| {
                                                                 let col_w = ui.available_width();
                                                                 ui.set_width(col_w);
@@ -8080,9 +8246,13 @@ impl CommonMarkViewerInternal {
                                                                 }) == Some(true);
                                                                 if rtl {
                                                                     self.rtl_paragraph = Some(RtlBlock {
-                                                                        stripe: striped_row.then(|| {
-                                                                            ui.visuals().faint_bg_color
-                                                                        }),
+                                                                        stripe: match table_style {
+                                                                            Some(style) if styled.striped => Some(style.stripe),
+                                                                            Some(style) => Some(style.row),
+                                                                            None => striped_row.then(|| {
+                                                                                ui.visuals().faint_bg_color
+                                                                            }),
+                                                                        },
                                                                         ..RtlBlock::default()
                                                                     });
                                                                 }
@@ -8138,6 +8308,7 @@ impl CommonMarkViewerInternal {
                             });
                         });
             }
+            self.text_style.table_header = false;
             // egui_extras' `heterogeneous_rows` adds one item spacing after the
             // last row when it skips that row and none when it lays it out, so
             // the table took 3 pt more whenever its last row was off screen and
@@ -8474,7 +8645,11 @@ impl CommonMarkViewerInternal {
     /// A row that a formula made taller keeps the ui's alignment, which the
     /// formula's baseline is placed for.
     fn inline_text_valign(&self, ui: &Ui) -> egui::Align {
-        if self.tall_image_row == Some((ui.scope_id(), ui.cursor().top())) {
+        // A styled table's header text is smaller than its row: on top like a
+        // link, so a header that is one sits level with the others.
+        if self.text_style.table_header
+            || self.tall_image_row == Some((ui.scope_id(), ui.cursor().top()))
+        {
             egui::Align::TOP
         } else {
             ui.text_valign()
@@ -8823,12 +8998,21 @@ impl CommonMarkViewerInternal {
             pulldown_cmark::Tag::Heading { level, .. } => {
                 // End current row to ensure heading starts at left edge
                 ui.end_row();
-                // Record position BEFORE spacing for scroll navigation
+                // Set a heading apart from the text above it (devlog 239). Not at
+                // the top of the document, nor in a list or quote, whose own
+                // edge does that. It goes by the source, so that a slice that
+                // starts at the heading leaves the same room.
+                if source_start > 0
+                    && !self.list.is_inside_a_list()
+                    && !self.is_blockquote
+                    && !self.text_style.quote
+                {
+                    heading_start_spacing(ui, &options.typography);
+                }
+                // The heading's own top, below the spacing: a jump goes there.
                 self.current_heading_y = Some(ui.cursor().top());
                 self.current_heading_source_start = Some(source_start);
                 self.current_heading_text.clear();
-                // Add extra spacing above headings if configured
-                heading_start_spacing(ui, &options.typography);
                 self.text_style.heading = Some(match level {
                     HeadingLevel::H1 => 0,
                     HeadingLevel::H2 => 1,
@@ -10203,7 +10387,9 @@ impl CommonMarkViewerInternal {
             .map(|row| (true, row.as_slice()))
             .chain(table.rows.iter().map(|row| (false, row.as_slice())))
             .collect();
-        let minimum_widths: Vec<f32> = (0..num_cols)
+        let table_style = options.table_style;
+        let header_rows = table.header.len();
+        let mut minimum_widths: Vec<f32> = (0..num_cols)
             .map(|column| {
                 table
                     .header
@@ -10213,7 +10399,7 @@ impl CommonMarkViewerInternal {
                     .fold(40.0, f32::max)
             })
             .collect();
-        let desired_widths: Vec<f32> = (0..num_cols)
+        let mut desired_widths: Vec<f32> = (0..num_cols)
             .map(|column| {
                 table_rows
                     .iter()
@@ -10222,8 +10408,32 @@ impl CommonMarkViewerInternal {
                     .fold(40.0, f32::max)
             })
             .collect();
-        let (table_frame, baseline_widths, visible_column_budget) =
-            framed_table_widths(ui, &desired_widths, &minimum_widths, table_bound);
+        for row in &table.header {
+            for (column, cell) in row.iter().enumerate().take(num_cols) {
+                widen_for_table_header(
+                    ui,
+                    &cell.text,
+                    options,
+                    &mut minimum_widths[column],
+                    &mut desired_widths[column],
+                );
+            }
+        }
+        // What a header cell needs for its own style, zero for the others.
+        let header_height = |ui: &Ui, is_header: bool, cell: &HtmlCell, width: f32| {
+            if table_style.is_none() || !is_header {
+                return 0.0;
+            }
+            let (_, rows) = table_header_extent(ui, &cell.text, (width - 16.0).max(1.0), options);
+            line_h * rows as f32 + 8.0
+        };
+        let (table_frame, baseline_widths, visible_column_budget) = framed_table_widths(
+            ui,
+            &desired_widths,
+            &minimum_widths,
+            table_bound,
+            options.table_style,
+        );
         let layout_key = table_layout_key(
             ui,
             &desired_widths,
@@ -10248,13 +10458,18 @@ impl CommonMarkViewerInternal {
             |column, width| {
                 table_rows
                     .iter()
-                    .map(|(_, row)| {
-                        row.get(column).map_or(0.0, |cell| match &cell.rich {
-                            Some(rich) => {
-                                html_cell_height(ui, cache, options, rich, width - 16.0, line_h)
-                                    + 8.0
+                    .map(|(is_header, row)| {
+                        row.get(column).map_or(0.0, |cell| {
+                            match &cell.rich {
+                                Some(rich) => {
+                                    html_cell_height(ui, cache, options, rich, width - 16.0, line_h)
+                                        + 8.0
+                                }
+                                None => {
+                                    wrapped_text_height(ui, &cell.text, width - 16.0, line_h) + 8.0
+                                }
                             }
-                            None => wrapped_text_height(ui, &cell.text, width - 16.0, line_h) + 8.0,
+                            .max(header_height(ui, *is_header, cell, width))
                         })
                     })
                     .collect()
@@ -10307,9 +10522,12 @@ impl CommonMarkViewerInternal {
                         ui.vertical(|ui| {
                             table_frame.show(ui, |ui| {
                                 let reset_column_widths = height_layout_changed || bound_changed;
+                                let table_left = ui.max_rect().left();
+                                let table_clip = ui.clip_rect();
+                                hide_table_dividers(ui, options);
                                 let mut builder = egui_extras::TableBuilder::new(ui)
                                     .id_salt(id.with("_wrapped"))
-                                    .striped(true)
+                                    .striped(options.table_style.is_none())
                                     .resizable(true)
                                     .vscroll(false)
                                     // Hug columns when narrower than the panel (#47); the
@@ -10348,16 +10566,16 @@ impl CommonMarkViewerInternal {
                                         let measure_ui = body.ui_mut();
                                         table_rows
                                             .iter()
-                                            .map(|(_, row)| {
+                                            .map(|(is_header, row)| {
                                                 row.iter()
                                                     .enumerate()
                                                     .map(|(column, cell)| {
-                                                        let width = widths
+                                                        let full_width = widths
                                                             .get(column)
                                                             .copied()
-                                                            .unwrap_or(40.0)
-                                                            - 16.0;
-                                                        match &cell.rich {
+                                                            .unwrap_or(40.0);
+                                                        let width = full_width - 16.0;
+                                                        let height = match &cell.rich {
                                                             Some(rich) => {
                                                                 html_cell_height(
                                                                     measure_ui, cache, options,
@@ -10370,17 +10588,39 @@ impl CommonMarkViewerInternal {
                                                                     line_h,
                                                                 ) + 8.0
                                                             }
-                                                        }
+                                                        };
+                                                        height.max(header_height(
+                                                            measure_ui, *is_header, cell,
+                                                            full_width,
+                                                        ))
                                                     })
                                                     .fold(cell_h, f32::max)
                                             })
                                             .collect()
                                     };
                                     store_table_column_widths(body.ui_mut(), id, &widths);
+                                    let span = table_frame_span(
+                                        body.ui_mut(),
+                                        &table_frame,
+                                        table_left,
+                                        &widths,
+                                    );
                                     body.heterogeneous_rows(heights.into_iter(), |mut row_ui| {
                                         let (is_header, row) = table_rows[row_ui.index()];
-                                        for cell in row {
+                                        let styled = StyledRow::new(
+                                            row_ui.index(),
+                                            table_rows.len(),
+                                            header_rows,
+                                        );
+                                        for (column, cell) in row.iter().enumerate() {
                                             row_ui.col(|ui| {
+                                                if let (0, Some(style)) = (column, table_style) {
+                                                    paint_table_row(
+                                                        ui, style, styled, span, table_clip,
+                                                    );
+                                                }
+                                                self.text_style.table_header =
+                                                    is_header && table_style.is_some();
                                                 ui.style_mut().wrap_mode =
                                                     Some(egui::TextWrapMode::Wrap);
                                                 if let Some(rich) = &cell.rich {
@@ -10402,7 +10642,7 @@ impl CommonMarkViewerInternal {
                                                                 self.text_style.strong = was_strong;
                                                             });
                                                         });
-                                                } else if is_header {
+                                                } else if is_header && table_style.is_none() {
                                                     render_cell_strong(ui, &cell.text);
                                                 } else {
                                                     egui::Frame::NONE
@@ -10426,6 +10666,7 @@ impl CommonMarkViewerInternal {
                 scroll_out
             })
             .inner;
+        self.text_style.table_header = false;
         self.line.try_insert_end(ui);
     }
 }
@@ -11445,7 +11686,7 @@ pub(crate) mod tests {
             let table_bound = 360.0;
             let desired = [400.0, 500.0, 600.0];
             let (frame, widths, column_budget) =
-                framed_table_widths(ui, &desired, &[40.0; 3], table_bound);
+                framed_table_widths(ui, &desired, &[40.0; 3], table_bound, None);
             let column_space = ui.spacing().item_spacing.x * desired.len().saturating_sub(1) as f32;
             let visible_width =
                 widths.iter().sum::<f32>() + column_space + frame.total_margin().sum().x;

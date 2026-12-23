@@ -4,6 +4,14 @@ All notable changes to markdown-viewer will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Warm Paper and Low Contrast themes.** View → Theme has three more themes for reading without glare: Warm Paper (dark brown text on cream), Low Contrast Light and Low Contrast Dark (soft grey-brown text on a muted page). Light and dark mode each remember the theme you chose, so Ctrl+D and the System setting switch between those two. The code colours stay your choice; Solarized (light) under View → Code Theme suits the light ones.
+
+### Changed
+- **Headings stand out from the text.** They have a colour of the theme, the same as table headers, and more room above them, so a heading belongs visibly to the text below it.
+- **Tables stand out by colour instead of lines.** A table had a border, a line after every column (the last one too, right beside the border) and a header that looked like the other rows. It is now a tinted block with alternating rows and more room around the text, and its header is set in small coloured capitals over a single line. Columns can still be resized: their divider shows when you point at it.
+- **The dark theme is easier on the eyes.** It showed near-white text on near-black, with headings and bold text in pure white. Text is now a soft grey on charcoal, and headings and bold text only a little brighter. The light theme and the colours you chose under View → Colors stay as they were.
+
 ### Fixed
 - **GIF and WebP images show (#430, contributed by [@zvgelo](https://github.com/zvgelo)).** A GIF, animated or not, showed a warning sign and "No such file or directory": md-viewer's SVG loader is asked first and read egui's animation frame address (`picture.gif#0`) as a file name. WebP had no decoder at all. Both formats now show, animated ones playing.
 - **Emoji in bold text show.** `**Done ✅**` drew a box where the emoji belongs, in paragraphs and table cells, while the same emoji in regular or italic text showed. The bold font was set up before the emoji fonts were added and never got them; it now has the same emoji and symbol fallbacks as regular text.

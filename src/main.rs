@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use palette::Palette;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -35,6 +36,7 @@ mod fold_memory;
 mod folder_search;
 mod heading_slug;
 mod link_preview;
+mod palette;
 mod print_pdf;
 mod reload_diff;
 mod system_fonts;
@@ -970,6 +972,10 @@ fn tab_bar_visible(show_tab_bar: bool, active_tab_editing: bool) -> bool {
 struct PersistedState {
     dark_mode: Option<bool>,
     follow_system_theme: Option<bool>,
+    /// The themes light and dark mode show (`Palette::id`, devlog 237).
+    /// `None` (older state files) is the plain one.
+    light_palette: Option<String>,
+    dark_palette: Option<String>,
     zoom_level: Option<f32>,
     show_outline: Option<bool>,
     /// Tab bar visibility (#208). `None` (older state files) shows it.
@@ -7972,6 +7978,10 @@ struct MarkdownApp {
     active_tab: usize,
     dark_mode: bool,
     follow_system_theme: bool,
+    /// The themes light and dark mode show (devlog 237), also when the system
+    /// or Ctrl+D switches to the mode.
+    light_palette: Palette,
+    dark_palette: Palette,
     system_theme: system_theme::SystemTheme,
     zoom_level: f32,
     show_outline: bool,
@@ -7987,7 +7997,7 @@ struct MarkdownApp {
     math_scale: f32,
     // Selection/highlight background color override. `None` = theme default.
     highlight_color: Option<egui::Color32>,
-    // Mirrors `last_applied_dark_mode`: only rebuild Visuals when this changes.
+    // Mirrors `last_applied_palette`: only rebuild Visuals when this changes.
     last_applied_highlight_color: Option<egui::Color32>,
     // Hyperlink text color override. `None` = theme default.
     link_color: Option<egui::Color32>,
@@ -8092,7 +8102,7 @@ struct MarkdownApp {
     // Stored context for waking egui from the watcher bridge thread
     egui_ctx: egui::Context,
     // Track state to avoid unconditional repaints
-    last_applied_dark_mode: Option<bool>,
+    last_applied_palette: Option<Palette>,
     // Last zoom level handed to set_zoom_factor; skips redundant writes
     last_applied_zoom_level: Option<f32>,
     last_window_title: String,
@@ -8133,6 +8143,15 @@ struct MarkdownApp {
 type FontConfig = (Option<String>, FontPreset, TextSizeClass);
 
 impl MarkdownApp {
+    /// The theme light or dark mode shows (devlog 237).
+    fn palette_for(&self, dark: bool) -> Palette {
+        if dark {
+            self.dark_palette
+        } else {
+            self.light_palette
+        }
+    }
+
     fn new(cc: &eframe::CreationContext<'_>, target: StartupTarget, watch: bool) -> Self {
         // Load persisted state (needed before font setup, which reads the
         // persisted font family, preset, and text-size class).
@@ -8375,6 +8394,8 @@ impl MarkdownApp {
             active_tab,
             dark_mode,
             follow_system_theme,
+            light_palette: Palette::restored(persisted.light_palette.as_deref(), false),
+            dark_palette: Palette::restored(persisted.dark_palette.as_deref(), true),
             system_theme,
             zoom_level,
             show_outline,
@@ -8383,7 +8404,7 @@ impl MarkdownApp {
             code_themes,
             full_width_content,
             math_scale,
-            // Frame 1 always rebuilds Visuals anyway (last_applied_dark_mode
+            // Frame 1 always rebuilds Visuals anyway (last_applied_palette
             // starts at None), so this just avoids a spurious second rebuild
             // afterward if nothing further changes.
             highlight_color,
@@ -8440,7 +8461,7 @@ impl MarkdownApp {
             flashing_paths: HashMap::new(),
             is_virtual_display,
             egui_ctx: cc.egui_ctx.clone(),
-            last_applied_dark_mode: None,
+            last_applied_palette: None,
             last_applied_zoom_level: None,
             last_window_title: String::new(),
             selftest_frames: 0,
@@ -11259,6 +11280,7 @@ impl MarkdownApp {
         // Snapshot search state before taking a mutable borrow on the active tab
         let search_is_open = self.search.is_open;
         let remote_images = self.remote_images;
+        let table_style = self.palette_for(self.dark_mode).table_style();
         let mut always_load_remote = false;
         let active_idx = self.search.active_match_index;
 
@@ -11584,13 +11606,16 @@ impl MarkdownApp {
                             .load_remote_images(load_remote_images)
                             .code_line_numbers(self.code_line_numbers)
                             .inline_code_color(self.code_text_color)
+                            .table_style(Some(table_style))
+                            // One accent for headings and table headers.
+                            .heading_color(Some(table_style.header_text))
                             .show_alt_text_on_hover(true)
                             .syntax_theme_dark(code_theme_dark)
                             .syntax_theme_light(code_theme_light)
                             .line_height(preset_line_height)
                             .code_line_height(preset_code_line_height)
                             .paragraph_spacing(2.0)
-                            .heading_spacing_above(2.0)
+                            .heading_spacing_above(1.0)
                             .heading_spacing_below(0.75)
                             .content_version(tab.content_version)
                             .pending_scroll_offset(pending)
@@ -13879,6 +13904,8 @@ impl eframe::App for MarkdownApp {
         let state = PersistedState {
             dark_mode: Some(self.dark_mode),
             follow_system_theme: Some(self.follow_system_theme),
+            light_palette: Some(self.light_palette.id().to_owned()),
+            dark_palette: Some(self.dark_palette.id().to_owned()),
             zoom_level: Some(self.zoom_level),
             show_outline: Some(self.show_outline),
             show_tab_bar: Some(self.show_tab_bar),
@@ -14033,31 +14060,18 @@ impl eframe::App for MarkdownApp {
             .system_theme
             .apply(ctx, self.follow_system_theme, self.dark_mode);
 
-        // Apply theme settings when dark_mode or a color override changes
-        if self.last_applied_dark_mode != Some(self.dark_mode)
+        // Apply theme settings when the theme or a color override changes
+        let palette = self.palette_for(self.dark_mode);
+        if self.last_applied_palette != Some(palette)
             || self.last_applied_highlight_color != self.highlight_color
             || self.last_applied_link_color != self.link_color
             || self.last_applied_code_bg_color != self.code_bg_color
         {
-            self.last_applied_dark_mode = Some(self.dark_mode);
+            self.last_applied_palette = Some(palette);
             self.last_applied_highlight_color = self.highlight_color;
             self.last_applied_link_color = self.link_color;
             self.last_applied_code_bg_color = self.code_bg_color;
-            let mut visuals = if self.dark_mode {
-                let mut v = egui::Visuals::dark();
-                v.panel_fill = egui::Color32::from_rgb(0x12, 0x12, 0x12);
-                v.window_fill = egui::Color32::from_rgb(0x12, 0x12, 0x12);
-                v.extreme_bg_color = egui::Color32::from_rgb(0x1E, 0x1E, 0x1E);
-                v.override_text_color = Some(egui::Color32::from_rgb(0xE0, 0xE0, 0xE0));
-                v
-            } else {
-                let mut v = egui::Visuals::light();
-                v.panel_fill = egui::Color32::from_rgb(0xF8, 0xF8, 0xF8);
-                v.window_fill = egui::Color32::from_rgb(0xF8, 0xF8, 0xF8);
-                v.extreme_bg_color = egui::Color32::from_rgb(0xF0, 0xF0, 0xF0);
-                v.override_text_color = Some(egui::Color32::from_rgb(0x33, 0x33, 0x33));
-                v
-            };
+            let mut visuals = palette.visuals();
             if let Some(color) = self.highlight_color {
                 visuals.selection.bg_fill = color;
             }
@@ -14986,25 +15000,24 @@ impl eframe::App for MarkdownApp {
                 #[cfg_attr(not(feature = "mcp"), allow(unused_variables))]
                 let view_menu = ui.menu_button("View", |ui| {
                     ui.menu_button("Theme", |ui| {
-                        let preference = (!self.follow_system_theme).then_some(self.dark_mode);
-                        let target_label = if self.dark_mode { "Light" } else { "Dark" };
+                        let current =
+                            (!self.follow_system_theme).then(|| self.palette_for(self.dark_mode));
+                        let target = self.palette_for(!self.dark_mode);
+                        let target_label = target.label();
                         let shortcut_hint = if self.follow_system_theme {
                             format!("Ctrl+D switches to {target_label} mode and stops following the system.")
                         } else {
                             format!("Ctrl+D switches to {target_label} mode.")
                         };
-                        for (label, value) in [
-                            ("Light", Some(false)),
-                            ("Dark", Some(true)),
-                            ("System", None),
-                        ] {
-                            let text = if preference == value {
+                        for value in Palette::ALL.into_iter().map(Some).chain([None]) {
+                            let label = value.map_or("System", Palette::label);
+                            let text = if value == current {
                                 format!("✓ {label}")
                             } else {
                                 label.to_owned()
                             };
                             let mut button = egui::Button::new(text);
-                            if value == Some(!self.dark_mode) {
+                            if value == Some(target) {
                                 button = button.shortcut_text("Ctrl+D");
                             }
                             let response = ui.add(button).on_hover_text(&shortcut_hint);
@@ -15013,12 +15026,17 @@ impl eframe::App for MarkdownApp {
                                 &format!("Menu: View → Theme → {label}"),
                                 "button",
                                 &response,
-                                Some(if preference == value { "on" } else { "off" }),
+                                Some(if value == current { "on" } else { "off" }),
                             );
                             if response.clicked() {
                                 self.follow_system_theme = value.is_none();
-                                if let Some(dark) = value {
-                                    self.dark_mode = dark;
+                                if let Some(palette) = value {
+                                    self.dark_mode = palette.is_dark();
+                                    if self.dark_mode {
+                                        self.dark_palette = palette;
+                                    } else {
+                                        self.light_palette = palette;
+                                    }
                                 }
                                 ctx.request_repaint();
                                 ui.close();
@@ -20974,17 +20992,23 @@ mod tests {
                 &PersistedState {
                     dark_mode: Some(true),
                     follow_system_theme: Some(follow),
+                    light_palette: Some("warm-paper".to_owned()),
+                    dark_palette: Some("low-contrast-dark".to_owned()),
                     ..PersistedState::default()
                 },
             );
             let restored: PersistedState = eframe::get_value(&storage, APP_KEY).unwrap();
             assert_eq!(restored.follow_system_theme, Some(follow));
+            assert_eq!(restored.light_palette.as_deref(), Some("warm-paper"));
+            assert_eq!(restored.dark_palette.as_deref(), Some("low-contrast-dark"));
             assert_eq!(restored.dark_mode, Some(true));
         }
         let mut storage = MemoryStorage(HashMap::new());
         eframe::Storage::set_string(&mut storage, APP_KEY, "(dark_mode: Some(false))".into());
         let restored: PersistedState = eframe::get_value(&storage, APP_KEY).unwrap();
         assert_eq!(restored.follow_system_theme, None);
+        assert_eq!(restored.light_palette, None);
+        assert_eq!(restored.dark_palette, None);
         assert_eq!(restored.dark_mode, Some(false));
     }
 

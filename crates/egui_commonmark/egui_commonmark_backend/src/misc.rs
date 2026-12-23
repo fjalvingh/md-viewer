@@ -119,6 +119,23 @@ pub struct CommonMarkOptions<'f> {
     /// The text colour of inline code (#389). `None` keeps the text's own
     /// colour. Its background is egui's `Visuals::code_bg_color`.
     pub inline_code_color: Option<egui::Color32>,
+    /// Draw tables as tinted rows under a coloured header instead of in a
+    /// border with column lines (devlog 238). `None` keeps the border.
+    pub table_style: Option<TableStyle>,
+    /// The text colour of headings (devlog 239). `None` keeps egui's strong
+    /// text colour. Links and inline code in a heading keep their own.
+    pub heading_color: Option<egui::Color32>,
+}
+
+/// The colours of a table without lines (devlog 238). The header is set in
+/// small bold capitals over one rule in its own colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableStyle {
+    /// The background of the header and of every other row.
+    pub row: egui::Color32,
+    /// The background of the rows between those.
+    pub stripe: egui::Color32,
+    pub header_text: egui::Color32,
 }
 
 impl std::fmt::Debug for CommonMarkOptions<'_> {
@@ -158,6 +175,8 @@ impl std::fmt::Debug for CommonMarkOptions<'_> {
             .field("load_remote_images", &self.load_remote_images)
             .field("code_line_numbers", &self.code_line_numbers)
             .field("inline_code_color", &self.inline_code_color)
+            .field("table_style", &self.table_style)
+            .field("heading_color", &self.heading_color)
             .finish()
     }
 }
@@ -193,6 +212,8 @@ impl Default for CommonMarkOptions<'_> {
             load_remote_images: true,
             code_line_numbers: false,
             inline_code_color: None,
+            table_style: None,
+            heading_color: None,
         }
     }
 }
@@ -261,7 +282,14 @@ pub struct Style {
     pub strikethrough: bool,
     pub quote: bool,
     pub code: bool,
+    /// In the header row of a table; drawn as such with a [`TableStyle`].
+    pub table_header: bool,
 }
+
+/// The size of a styled table's header, and the space between its letters, as
+/// parts of the body size.
+const TABLE_HEADER_SIZE: f32 = 0.8;
+const TABLE_HEADER_LETTER_SPACING: f32 = 0.05;
 
 impl Style {
     pub fn to_richtext(&self, ui: &Ui, text: &str) -> RichText {
@@ -274,6 +302,27 @@ impl Style {
         text: &str,
         options: &CommonMarkOptions,
     ) -> RichText {
+        // Capitals only here, on the way to the screen: search and links go by
+        // the text as written. Inline code is kept, since its case matters.
+        if let (true, false, Some(table)) = (self.table_header, self.code, options.table_style) {
+            let body = TextStyle::Body.resolve(ui.style()).size;
+            let bold = Self {
+                strong: true,
+                ..self.clone()
+            };
+            return bold
+                .to_richtext_internal(
+                    ui,
+                    &text.to_uppercase(),
+                    Some(&options.typography),
+                    options.use_strong_font_family,
+                )
+                .size(body * TABLE_HEADER_SIZE)
+                .extra_letter_spacing(body * TABLE_HEADER_LETTER_SPACING)
+                // As a link has none, so that both sit on one line.
+                .line_height(None)
+                .color(table.header_text);
+        }
         // Keep renderer formatting decisions in one path so caller-level
         // opt-in options apply consistently to markdown text fragments.
         let rich_text = self.to_richtext_internal(
@@ -282,7 +331,10 @@ impl Style {
             Some(&options.typography),
             options.use_strong_font_family,
         );
-        self.with_code_color(rich_text, options)
+        match options.heading_color {
+            Some(color) if self.heading.is_some() && !self.code => rich_text.color(color),
+            _ => self.with_code_color(rich_text, options),
+        }
     }
 
     /// Inline code in the chosen text colour, if one is set (#389).
@@ -412,6 +464,34 @@ impl Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_heading_color_is_for_heading_text_only() {
+        let options = CommonMarkOptions {
+            heading_color: Some(egui::Color32::RED),
+            ..CommonMarkOptions::default()
+        };
+        let heading = Style {
+            heading: Some(1),
+            ..Style::default()
+        };
+        let code = Style {
+            code: true,
+            ..heading.clone()
+        };
+        egui::__run_test_ui(|ui| {
+            let color = |style: &Style, options: &CommonMarkOptions| {
+                first_text_format(ui, style.to_richtext_with_options(ui, "x", options)).color
+            };
+            assert_eq!(color(&heading, &options), egui::Color32::RED);
+            assert_ne!(color(&code, &options), egui::Color32::RED);
+            assert_ne!(color(&Style::default(), &options), egui::Color32::RED);
+            assert_ne!(
+                color(&heading, &CommonMarkOptions::default()),
+                egui::Color32::RED
+            );
+        });
+    }
 
     #[test]
     fn the_footnote_index_keeps_definitions_and_references() {

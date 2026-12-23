@@ -96,6 +96,7 @@ pub use egui_commonmark_backend_extended::alerts::{Alert, AlertBundle};
 pub use egui_commonmark_backend_extended::details;
 pub use egui_commonmark_backend_extended::elements::{COPIED_ICON, COPY_ICON};
 pub use egui_commonmark_backend_extended::html;
+pub use egui_commonmark_backend_extended::misc::TableStyle;
 #[cfg(feature = "better_syntax_highlighting")]
 pub use egui_commonmark_backend_extended::misc::{
     bundled_syntax_themes, parse_syntax_theme, SyntaxTheme,
@@ -380,6 +381,21 @@ impl<'f> CommonMarkViewer<'f> {
     /// `Visuals::code_bg_color`.
     pub fn inline_code_color(mut self, color: Option<egui::Color32>) -> Self {
         self.options.inline_code_color = color;
+        self
+    }
+
+    /// The text colour of headings. `None` (the default) keeps egui's strong
+    /// text colour. Links and inline code in a heading keep their own.
+    pub fn heading_color(mut self, color: Option<egui::Color32>) -> Self {
+        self.options.heading_color = color;
+        self
+    }
+
+    /// Draw tables as tinted rows under a coloured header, without a border or
+    /// column lines (the line that resizes a column shows while pointed at).
+    /// `None` (the default) draws them in a border.
+    pub fn table_style(mut self, style: Option<TableStyle>) -> Self {
+        self.options.table_style = style;
         self
     }
 
